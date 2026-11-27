@@ -40,6 +40,9 @@ define Package/en75xx-dxs-firmware/install
 	$(INSTALL_DIR) $(1)/lib/firmware/airoha-voice
 	$(INSTALL_DATA) $(EN75XX_VOIP_SOURCE_DIR)/firmware/dxs/DXS_FW.bin $(1)/lib/firmware/airoha-voice/
 	$(INSTALL_DATA) $(EN75XX_VOIP_SOURCE_DIR)/firmware/dxs/DXS_BBD.bin $(1)/lib/firmware/airoha-voice/
+	if [ -f $(EN75XX_VOIP_SOURCE_DIR)/firmware/dxs/DXS_BBD_IBB12.bin ]; then \
+		$(INSTALL_DATA) $(EN75XX_VOIP_SOURCE_DIR)/firmware/dxs/DXS_BBD_IBB12.bin $(1)/lib/firmware/airoha-voice/; \
+	fi
 	if [ -f $(EN75XX_VOIP_SOURCE_DIR)/firmware/dxs/DXS_FW_mitrastar.bin ]; then \
 		$(INSTALL_DATA) $(EN75XX_VOIP_SOURCE_DIR)/firmware/dxs/DXS_FW_mitrastar.bin $(1)/lib/firmware/airoha-voice/; \
 	fi

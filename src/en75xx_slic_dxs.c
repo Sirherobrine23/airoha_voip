@@ -546,7 +546,7 @@ static int en75xx_dxs_probe(struct platform_device *pdev)
 	}
 	if (voice || bbd_only || calibrate_only) {
 		if (of_property_read_string(dev->of_node, "maxlinear,dcdc-topology", &topology) ||
-		    strcmp(topology, "CIBB12") ||
+		    (strcmp(topology, "CIBB12") && strcmp(topology, "IBB12")) ||
 		    of_property_read_string(dev->of_node, "maxlinear,bbd-firmware", &bbdname)) {
 			ret = -EINVAL;
 			goto fail;
