@@ -36,10 +36,10 @@ static bool clock_on_probe = true;
 module_param_named(clock_on_probe, clock_on_probe, bool, 0444);
 MODULE_PARM_DESC(clock_on_probe, "Start PCM interface clocking (PCLK/FSYNC) on probe");
 
-/* Opt-in diagnostic: do not disturb live SLIC control clocks on DMA open. */
-static bool preserve_interface;
+/* Do not reset/reconfigure an already running PCM interface (breaks live CSI/ISI). */
+static bool preserve_interface = true;
 module_param_named(preserve_interface, preserve_interface, bool, 0644);
-MODULE_PARM_DESC(preserve_interface, "Preserve an already started PCM interface when starting DMA (diagnostic, default off)");
+MODULE_PARM_DESC(preserve_interface, "Preserve an already started PCM interface when starting DMA (default on)");
 
 static bool lec_enable;
 module_param_named(lec_enable, lec_enable, bool, 0644);
@@ -764,8 +764,8 @@ static int en75xx_pcm_hw_start(struct en75xx_pcm_dev *pcm)
 			return ret;
 		en75xx_pcm_iface_start(pcm);
 	} else {
-		dev_info(pcm->dev,
-			 "starting DMA while preserving active PCM interface\n");
+		dev_dbg(pcm->dev,
+			"starting DMA while preserving active PCM interface\n");
 	}
 	pcm_write(pcm, EN75XX_PCM_TX_DESC_BASE,
 		en75xx_pcm_dma_addr(pcm, pcm->tx_ring_dma));
