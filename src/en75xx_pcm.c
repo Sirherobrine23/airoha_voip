@@ -405,8 +405,18 @@ static void en75xx_pcm_fill_tx_channel(struct en75xx_pcm_dev *pcm,
 	if (ch->codec != EN75XX_PCM_CODEC_LINEAR16) {
 		en75xx_pcm_compand_tx(ch, dst);
 	} else if (pcm->big_endian_samples) {
-		for (i = 0; i < EN75XX_PCM_FRAME_BYTES; i += 2)
-			swap(dst[i], dst[i + 1]);
+		/*
+		 * The DXS/PEF32001 highway packs capture and playback
+		 * differently: RX carries the sample byte-swapped (handled in
+		 * push_rx_channel), but playback expects the 16-bit samples in
+		 * swapped pairs, not byte-swapped. Feeding byte-swapped TX here
+		 * turns multi-tone audio into a screech while leaving a single
+		 * tone deceptively clean. Swap the sample pairs instead.
+		 */
+		u16 *s = (u16 *)dst;
+
+		for (i = 0; i < EN75XX_PCM_FRAME_SAMPLES; i += 2)
+			swap(s[i], s[i + 1]);
 	} else if (en75xx_pcm_is_swap_samples(pcm)) {
 		u16 *s = (u16 *)dst;
 
