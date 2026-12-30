@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Configure uvoice/libudsp HAL defaults for EN75xx kernel FXS drivers.
+
+[ -x /sbin/uci ] || exit 0
+
+fxs_count=0
+for dev in /dev/en75xx-fxs[0-9]*; do
+	[ -c "$dev" ] && fxs_count=$((fxs_count + 1))
+done
+[ "$fxs_count" -gt 0 ] || fxs_count=1
+[ "$fxs_count" -le 2 ] || fxs_count=2
+
+uci -q batch <<-EOF
+	set voip.hal=hal
+	set voip.hal.tdm_backend='en75xx'
+	set voip.hal.tdm_playback='/dev/en75xx-fxs0'
+	set voip.hal.tdm_capture='/dev/en75xx-fxs0'
+	set voip.hal.slic_plugin='/usr/lib/udsp/udsp-slic-en75xx.so'
+	set voip.hal.spidev='none'
+	set voip.hal.gpio_reset=''
+	set voip.hal.gpio_interrupt=''
+	set voip.hal.populated_ports='${fxs_count}'
+	set voip.hal.channels='${fxs_count}'
+	set voip.hal.sample_rate='8000'
+	commit voip
+EOF
+
+exit 0

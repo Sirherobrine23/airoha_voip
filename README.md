@@ -9,24 +9,22 @@ reference material only.
 
 ## Layout
 
-```
-include/                UAPI (/dev/en75xx-fxsN) and the internal API
-src/en75xx_pcm.c        TDM engine: rings, DMA, timeslots, G.711
-src/en75xx_voice_core.c line registry + character device
-src/en75xx_zsi.c        ZSI transport (SLIC control over the PCM bus)
-src/en75xx_isi_spi.c    ISI/CSI transport exposed as a spi_controller
-src/en75xx_slic_le9642.c  Microsemi Le9641/Le9642 over ZSI
-src/en75xx_slic_si3219x.c Skyworks Si3218x/Si3219x over SPI
-src/en75xx_proslic_fw.c ProSLIC patch firmware loader
-tools/proslic-patch2fw.py  patch .c -> firmware blob converter
-tools/voip-ko-recovery.py  pin/compare ELF evidence from vendor VoIP modules
-asterisk/chan_en75xx.c  Asterisk channel driver (type EN75XX)
-vendor/proslic/         Skyworks ProSLIC API + Si3219x patch
-vendor/vp886/           Microsemi VoicePath API-II (reference)
-dts/                    SoC fragments (en7523/en751221/en7528) + examples
-openwrt/                OpenWrt package
-docs/                   what was reverse engineered, and how
-```
+| Path                           | Description                                       |
+| :----------------------------- | :------------------------------------------------ |
+| include/                       | UAPI (/dev/en75xx-fxsN) and the internal API      |
+| src/en75xx_pcm.c               | TDM engine: rings, DMA, timeslots, G.711          |
+| src/en75xx_voice_core.c        | line registry + character device                  |
+| src/en75xx_zsi.c               | ZSI transport (SLIC control over the PCM bus)     |
+| src/en75xx_isi_spi.c           | ISI/CSI transport exposed as a spi_controller     |
+| src/en75xx_slic_le9642.c       | Microsemi Le9641/Le9642 over ZSI                  |
+| src/en75xx_slic_si3219x.c      | Skyworks Si3218x/Si3219x over SPI                 |
+| src/en75xx_proslic_fw.c        | ProSLIC patch firmware loader                     |
+| tools/proslic-patch2fw.py      | patch .c -> firmware blob converter               |
+| tools/voip-ko-recovery.py      | pin/compare ELF evidence from vendor VoIP modules |
+| openwrt/package/uvoice-en75xx/ | OpenWrt uvoice/libudsp integration package        |
+| dts/                           | SoC fragments (en7523/en751221/en7528) + examples |
+| openwrt/                       | OpenWrt package                                   |
+| docs/                          | what was reverse engineered, and how              |
 
 ## Status
 
@@ -35,26 +33,17 @@ voice stack. The code now reflects the recovered register/descriptor
 layouts and the current kernel pinctrl/reset/clock providers, but it
 still needs per-board electrical and runtime validation.
 
-| Piece                                             | State                                                                                                                |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| PCM register map                                  | confirmed against the vendor `pcm1.ko` regMap; see `docs/07`                                                         |
-| PCM gen1 (EN751221/EN7528)                        | implemented from vendor layout; bench validation required                                                            |
-| PCM gen2 (EN7523)                                 | corrected to 12-byte descriptors and `CHAN_ENABLE`; hardware validation required                                     |
-| G.711 and `/dev/en75xx-fxsN`                      | kernel-reference companding and endian paths corrected; integration test required                                    |
-| ZSI transport                                     | EN751221 legacy sequence retained explicitly; modern EN7523 resources wired, runtime validation required             |
-| Le9642: profiles, slots, feed, ring cadence, hook | profiles and timeslot handling now match the vendor API; bench validation required                                   |
-| Si3219x adapter                                   | Si32192 validated over the EN75xx ISI controller on EN7528; broader board validation pending                         |
-| MaxLinear PEF32001/PEF32002 (DUSLIC-XS)           | TAPI backend + CSI transports + FXS bridge implemented; board hardware validation pending |
-| Asterisk channel driver                           | draft implementation; build/runtime testing against the target Asterisk version required                             |
-
-### Status Boards
-
-- [ ] EN751221: Nokia G-240G-E (1× MaxLinear PEF32002, 2 FXS, CSI / `maxlinear,pef32002`)
-- [x] EN7528: TP-Link XC220-G3v v1 (Si32192FM1 / `silabs,si32192`)
-- [ ] EN7580: Nokia XS-2426G-A (Maxlinear PEF32002 / `maxlinear,pef3200x`)
-- [ ] EN7523: TP-Link XX230V v1 and XX530V v1 (Si32192FM1 / `silabs,si32192`)
-- [ ] EN7523: MitraStar GPT-2742GX4X5v6 (MaxLinear PEF32001, CSI / `maxlinear,pef32001`)
-- [ ] EN7523: Askey rtf8225vw (Maxlinear PEF32001 / `maxlinear,pef3200x`)
+| Piece                                             | State                                                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| PCM register map                                  | confirmed against the vendor `pcm1.ko` regMap; see `docs/07`                                                       |
+| PCM gen1 (EN751221/EN7528)                        | implemented from vendor layout; bench validation required                                                          |
+| PCM gen2 (EN7523)                                 | corrected to 12-byte descriptors and `CHAN_ENABLE`; hardware validation required                                   |
+| G.711 and `/dev/en75xx-fxsN`                      | kernel-reference companding and endian paths corrected; integration test required                                  |
+| ZSI transport                                     | EN751221 legacy sequence retained explicitly; modern EN7523 resources wired, runtime validation required           |
+| Le9642: profiles, slots, feed, ring cadence, hook | profiles and timeslot handling now match the vendor API; bench validation required                                 |
+| Si3219x adapter                                   | Si32192 validated over the EN75xx ISI controller on EN7528; broader board validation pending                       |
+| MaxLinear PEF32001/PEF32002 (DUSLIC-XS)           | pure GPL-2.0 CSI/mailbox driver with `request_firmware()` (`DXS_FW.bin` / `DXS_BBD.bin`); board validation pending |
+| uvoice / libudsp integration                      | `en75xx` TDM backend + `udsp-slic-en75xx.so` SLIC plugin over `/dev/en75xx-fxsN`                                   |
 
 ## Two SLIC families, two transports
 
@@ -139,9 +128,7 @@ source files.
 
 1. `docs/01-pcm-descriptor-layouts.md` — the descriptor formats and the
    register values that matter, with the evidence behind each one.
-2. `docs/02-asterisk.md` — how the FXS lines reach the dialplan, and why
-   this is a channel driver rather than a DAHDI span.
-3. `docs/03-proslic-firmware.md` — the patch blob format, and what the
+2. `docs/03-proslic-firmware.md` — the patch blob format, and what the
    conversion turned up about the vendor's own patch sources.
 4. `docs/04-crosschecks.md` — independent confirmation of the bit delay,
    SPI mode and clock mastering from MediaTek's ProSLIC integration.
