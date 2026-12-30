@@ -23,6 +23,8 @@ enum en75xx_voice_linefeed {
 	EN75XX_VOICE_LINEFEED_STANDBY = 1,
 	EN75XX_VOICE_LINEFEED_ACTIVE = 2,
 	EN75XX_VOICE_LINEFEED_REVERSE = 3,
+	EN75XX_VOICE_LINEFEED_OHT = 4,		/* forward on-hook transmission */
+	EN75XX_VOICE_LINEFEED_REV_OHT = 5,	/* reverse on-hook transmission */
 };
 
 struct en75xx_voice_info {
@@ -50,6 +52,13 @@ struct en75xx_voice_line_state {
 	__u32 faults;
 };
 
+/*
+ * Ring control. When enable != 0:
+ * - cadence_on_ms == 0 && cadence_off_ms == 0 selects continuous ringing
+ *   (no kernel cadence timer; userspace such as libudsp drives cadence).
+ * - Otherwise the driver cadences ringing in-kernel.
+ * When enable == 0, ringing stops immediately.
+ */
 struct en75xx_voice_ring {
 	__u32 enable;
 	__u32 cadence_on_ms;

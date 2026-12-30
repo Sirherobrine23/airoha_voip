@@ -492,6 +492,7 @@ static void en75xx_zsi_remove(struct platform_device *pdev)
 
 static const struct of_device_id en75xx_zsi_of_match[] = {
 	{ .compatible = "econet,en751221-zsi" },
+	{ .compatible = "econet,en751627-zsi" },
 	{ .compatible = "econet,en7528-zsi" },
 	{ .compatible = "airoha,en7523-zsi" },
 	{ .compatible = "econet,en75xx-zsi" },

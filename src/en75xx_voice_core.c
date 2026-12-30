@@ -12,6 +12,10 @@
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
+#include <linux/of_platform.h>
+#include <linux/pinctrl/consumer.h>
+#include <linux/platform_device.h>
 #include <linux/poll.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -32,7 +36,8 @@ struct en75xx_voice_line {
 	struct mutex lock;
 	wait_queue_head_t event_wait;
 	atomic_t event_seq;
-	bool opened;
+	bool pcm_opened;
+	unsigned int open_count;
 	bool ringing;
 	bool tone_on;
 	enum en75xx_voice_linefeed linefeed;
@@ -44,6 +49,7 @@ static DEFINE_IDA(en75xx_voice_line_ida);
 struct en75xx_voice_file {
 	struct en75xx_voice_line *line;
 	int event_seq;
+	bool pcm_owner;
 };
 
 static int en75xx_voice_open(struct inode *inode, struct file *file)
@@ -51,24 +57,36 @@ static int en75xx_voice_open(struct inode *inode, struct file *file)
 	struct miscdevice *misc = file->private_data;
 	struct en75xx_voice_line *line;
 	struct en75xx_voice_file *vf;
-	int ret;
+	bool want_pcm;
+	int ret = 0;
 
 	line = container_of(misc, struct en75xx_voice_line, misc);
 	vf = kzalloc(sizeof(*vf), GFP_KERNEL);
 	if (!vf)
 		return -ENOMEM;
 
+	/*
+	 * O_RDWR claims exclusive PCM audio ownership (starts/stops DMA and
+	 * allows read/write). O_RDONLY opens a concurrent control-only handle
+	 * for ioctls and EPOLLPRI hook events without colliding with the PCM
+	 * audio thread (e.g. libudsp's separate TDM and SLIC threads).
+	 */
+	want_pcm = (file->f_flags & O_ACCMODE) == O_RDWR;
+
 	mutex_lock(&line->lock);
-	if (line->opened) {
-		ret = -EBUSY;
-		goto out_unlock;
+	if (want_pcm) {
+		if (line->pcm_opened) {
+			ret = -EBUSY;
+			goto out_unlock;
+		}
+		ret = line->pcm->line_ops->start(line->pcm, line->pcm_channel);
+		if (ret)
+			goto out_unlock;
+		line->pcm_opened = true;
+		vf->pcm_owner = true;
 	}
 
-	ret = line->pcm->line_ops->start(line->pcm, line->pcm_channel);
-	if (ret)
-		goto out_unlock;
-
-	line->opened = true;
+	line->open_count++;
 	vf->line = line;
 	vf->event_seq = atomic_read(&line->event_seq);
 	file->private_data = vf;
@@ -87,20 +105,24 @@ static int en75xx_voice_release(struct inode *inode, struct file *file)
 	struct en75xx_voice_line *line = vf->line;
 
 	mutex_lock(&line->lock);
-	if (line->ringing && line->slic_ops->ring) {
-		line->slic_ops->ring(line->slic_priv, false, 0, 0);
-		line->ringing = false;
-	}
-	if (line->tone_on) {
-		/* an oscillator left running would sing at the next off-hook */
-		const struct en75xx_voice_tone silence = {};
-
-		line->slic_ops->set_tone(line->slic_priv, &silence);
-		line->tone_on = false;
-	}
-	if (line->opened) {
+	if (vf->pcm_owner && line->pcm_opened) {
 		line->pcm->line_ops->stop(line->pcm, line->pcm_channel);
-		line->opened = false;
+		line->pcm_opened = false;
+	}
+	if (line->open_count > 0)
+		line->open_count--;
+	if (line->open_count == 0) {
+		if (line->ringing && line->slic_ops->ring) {
+			line->slic_ops->ring(line->slic_priv, false, 0, 0);
+			line->ringing = false;
+		}
+		if (line->tone_on) {
+			/* an oscillator left running would sing at the next off-hook */
+			const struct en75xx_voice_tone silence = {};
+
+			line->slic_ops->set_tone(line->slic_priv, &silence);
+			line->tone_on = false;
+		}
 	}
 	mutex_unlock(&line->lock);
 	kfree(vf);
@@ -115,6 +137,8 @@ static ssize_t en75xx_voice_read(struct file *file, char __user *buf,
 	void *tmp;
 	ssize_t ret;
 
+	if (!vf->pcm_owner)
+		return -EBADF;
 	if (!count)
 		return 0;
 	count &= ~1UL;
@@ -142,6 +166,8 @@ static ssize_t en75xx_voice_write(struct file *file, const char __user *buf,
 	void *tmp;
 	ssize_t ret;
 
+	if (!vf->pcm_owner)
+		return -EBADF;
 	if (!count)
 		return 0;
 	count &= ~1UL;
@@ -218,7 +244,7 @@ static long en75xx_voice_ioctl(struct file *file, unsigned int cmd,
 	case EN75XX_VOICE_SET_LINEFEED:
 		if (copy_from_user(&linefeed, (void __user *)arg, sizeof(linefeed)))
 			return -EFAULT;
-		if (linefeed > EN75XX_VOICE_LINEFEED_REVERSE)
+		if (linefeed > EN75XX_VOICE_LINEFEED_REV_OHT)
 			return -EINVAL;
 		if (!line->slic_ops->set_linefeed)
 			return -EOPNOTSUPP;
@@ -264,14 +290,18 @@ static __poll_t en75xx_voice_poll(struct file *file, poll_table *wait)
 	struct en75xx_voice_file *vf = file->private_data;
 	struct en75xx_voice_line *line = vf->line;
 	const struct en75xx_pcm_line_ops *ops = line->pcm->line_ops;
-	__poll_t mask = EPOLLOUT | EPOLLWRNORM;
+	__poll_t mask = 0;
 
 	poll_wait(file, &line->event_wait, wait);
-	if (ops->poll_wait)
-		ops->poll_wait(line->pcm, line->pcm_channel, file, wait);
-
 	if (READ_ONCE(vf->event_seq) != atomic_read(&line->event_seq))
 		mask |= EPOLLPRI;
+
+	if (!vf->pcm_owner)
+		return mask;
+
+	mask |= EPOLLOUT | EPOLLWRNORM;
+	if (ops->poll_wait)
+		ops->poll_wait(line->pcm, line->pcm_channel, file, wait);
 
 	/*
 	 * Report readability only when a whole frame is queued. Saying
@@ -379,6 +409,154 @@ void en75xx_voice_hook_changed(struct en75xx_voice_line *line, bool offhook)
 	wake_up_interruptible_poll(&line->event_wait, EPOLLPRI);
 }
 EXPORT_SYMBOL_GPL(en75xx_voice_hook_changed);
+
+static bool en75xx_voice_child_is_serial(const struct device_node *np)
+{
+	return of_device_is_compatible(np, "airoha,en7523-zsi") ||
+	       of_device_is_compatible(np, "airoha,en7523-isi-spi") ||
+	       of_device_is_compatible(np, "airoha,en7523-csi-spi") ||
+	       of_device_is_compatible(np, "econet,en7528-zsi") ||
+	       of_device_is_compatible(np, "econet,en7528-isi-spi") ||
+	       of_device_is_compatible(np, "econet,en7528-csi-spi") ||
+	       of_device_is_compatible(np, "econet,en751627-zsi") ||
+	       of_device_is_compatible(np, "econet,en751627-isi-spi") ||
+	       of_device_is_compatible(np, "econet,en751627-csi-spi") ||
+	       of_device_is_compatible(np, "econet,en751221-zsi") ||
+	       of_device_is_compatible(np, "econet,en751221-isi-spi") ||
+	       of_device_is_compatible(np, "econet,en751221-csi-spi");
+}
+
+static bool en75xx_voice_child_is_pcm(const struct device_node *np)
+{
+	return of_device_is_compatible(np, "airoha,en7523-pcm") ||
+	       of_device_is_compatible(np, "econet,en7528-pcm") ||
+	       of_device_is_compatible(np, "econet,en751627-pcm") ||
+	       of_device_is_compatible(np, "econet,en751221-pcm");
+}
+
+static int en75xx_voice_bus_select_pinctrl(struct device *dev,
+					   const char *explicit_state,
+					   bool has_serial,
+					   bool has_pcm0, bool has_pcm1)
+{
+	struct pinctrl *pctl;
+	struct pinctrl_state *state = NULL;
+	const char *chosen = NULL;
+	int ret;
+
+	pctl = devm_pinctrl_get(dev);
+	if (IS_ERR(pctl)) {
+		ret = PTR_ERR(pctl);
+		return ret == -ENODEV ? 0 : ret;
+	}
+
+	if (explicit_state) {
+		state = pinctrl_lookup_state(pctl, explicit_state);
+		if (IS_ERR(state)) {
+			dev_err(dev, "pinctrl state '%s' not found: %ld\n",
+				explicit_state, PTR_ERR(state));
+			return PTR_ERR(state);
+		}
+		chosen = explicit_state;
+	} else if (has_serial) {
+		state = pinctrl_lookup_state(pctl, "pcm-spi");
+		if (!IS_ERR(state)) {
+			chosen = "pcm-spi";
+		} else if (has_pcm0) {
+			state = pinctrl_lookup_state(pctl, "pcm1");
+			if (!IS_ERR(state))
+				chosen = "pcm1";
+		}
+	} else if (has_pcm0) {
+		state = pinctrl_lookup_state(pctl, "pcm1");
+		if (!IS_ERR(state))
+			chosen = "pcm1";
+	} else if (has_pcm1) {
+		state = pinctrl_lookup_state(pctl, "pcm2");
+		if (!IS_ERR(state))
+			chosen = "pcm2";
+	}
+
+	if (!chosen)
+		return 0;
+
+	ret = pinctrl_select_state(pctl, state);
+	if (ret) {
+		dev_err(dev, "failed to select pinctrl state '%s': %d\n",
+			chosen, ret);
+		return ret;
+	}
+
+	dev_info(dev, "selected voice bus pinctrl state '%s'\n", chosen);
+	return 0;
+}
+
+static int en75xx_voice_bus_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct device_node *np = dev->of_node;
+	struct device_node *child;
+	const char *explicit_state = NULL;
+	bool has_pcm0 = false, has_pcm1 = false;
+	int serial_enabled = 0;
+	int ret;
+
+	of_property_read_string(np, "airoha,pinctrl-state", &explicit_state);
+
+	for_each_child_of_node(np, child) {
+		u32 reg = 0;
+
+		if (!of_device_is_available(child))
+			continue;
+
+		if (en75xx_voice_child_is_serial(child)) {
+			serial_enabled++;
+		} else if (en75xx_voice_child_is_pcm(child)) {
+			of_property_read_u32(child, "reg", &reg);
+			if (reg == 0x2000)
+				has_pcm1 = true;
+			else
+				has_pcm0 = true;
+		}
+	}
+
+	if (serial_enabled >= 2) {
+		dev_err(dev,
+			"more than one SLIC serial bus enabled (%d)\n",
+			serial_enabled);
+		return -EINVAL;
+	}
+
+	if (!serial_enabled && !has_pcm0 && !has_pcm1)
+		return 0;
+
+	ret = en75xx_voice_bus_select_pinctrl(dev, explicit_state,
+					      serial_enabled > 0,
+					      has_pcm0, has_pcm1);
+	if (ret)
+		return ret;
+
+	return devm_of_platform_populate(dev);
+}
+
+static const struct of_device_id en75xx_voice_bus_of_match[] = {
+	{ .compatible = "airoha,en7523-voice-bus" },
+	{ .compatible = "econet,en7528-voice-bus" },
+	{ .compatible = "econet,en751627-voice-bus" },
+	{ .compatible = "econet,en751221-voice-bus" },
+	{ .compatible = "airoha,en75xx-voice-bus" },
+	{ /* sentinel */ }
+};
+MODULE_DEVICE_TABLE(of, en75xx_voice_bus_of_match);
+
+static struct platform_driver en75xx_voice_bus_driver = {
+	.probe = en75xx_voice_bus_probe,
+	.driver = {
+		.name = "en75xx-voice-bus",
+		.of_match_table = en75xx_voice_bus_of_match,
+	},
+};
+module_platform_driver(en75xx_voice_bus_driver);
 
 MODULE_DESCRIPTION("EcoNet/Airoha EN75xx voice userspace core");
 MODULE_LICENSE("GPL");

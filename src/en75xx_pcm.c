@@ -1472,6 +1472,7 @@ static const struct en75xx_pcm_soc_data en7523_pcm_data = {
 
 static const struct of_device_id en75xx_pcm_of_match[] = {
 	{ .compatible = "econet,en751221-pcm", .data = &en751221_pcm_data },
+	{ .compatible = "econet,en751627-pcm", .data = &en7528_pcm_data },
 	{ .compatible = "econet,en7528-pcm", .data = &en7528_pcm_data },
 	{ .compatible = "airoha,en7523-pcm", .data = &en7523_pcm_data },
 	{ }

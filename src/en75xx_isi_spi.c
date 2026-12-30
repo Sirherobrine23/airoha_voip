@@ -635,11 +635,26 @@ static const struct en75xx_isi_quirks en751221_csi_quirks = {
 	.needs_en751221_clk = true,
 };
 
+static const struct en75xx_isi_quirks en7528_csi_quirks = {
+	.csi = true,
+	.needs_audio_pll = false,
+	.needs_en7528_clk = true,
+	.chip_scu_clksrc_reg = EN7528_CHIP_SCU_CLKSRC,
+	.chip_scu_clksrc_mask = EN7528_CHIP_SCU_CLKSRC_MASK,
+	.chip_scu_gpio_dev1 = EN7528_CHIP_SCU_GPIO_DEV1,
+	.chip_scu_pinmux_reg = EN7528_CHIP_SCU_PINMUX,
+	.chip_scu_pinmux_mask = EN7528_CHIP_SCU_PINMUX_MASK,
+	.chip_scu_pinmux_set = EN7528_CHIP_SCU_PINMUX_MASK,
+};
+
 static const struct of_device_id en75xx_isi_spi_of_match[] = {
 	{ .compatible = "econet,en751221-csi-spi", .data = &en751221_csi_quirks },
 	{ .compatible = "airoha,en7523-isi-spi", .data = &en7523_isi_quirks },
 	{ .compatible = "airoha,en7523-csi-spi", .data = &en7523_csi_quirks },
+	{ .compatible = "econet,en751627-isi-spi", .data = &en7528_isi_quirks },
+	{ .compatible = "econet,en751627-csi-spi", .data = &en7528_csi_quirks },
 	{ .compatible = "econet,en7528-isi-spi", .data = &en7528_isi_quirks },
+	{ .compatible = "econet,en7528-csi-spi", .data = &en7528_csi_quirks },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, en75xx_isi_spi_of_match);
